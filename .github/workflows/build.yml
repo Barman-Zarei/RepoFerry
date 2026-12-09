@@ -1,0 +1,124 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (${{ matrix.name }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Python 3.12 + PySide6", python: "3.12", reqs: requirements.txt }
+          - { name: "Python 3.8 + PySide2 (Windows 7 stack)", python: "3.8", reqs: requirements-win7.txt }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Qt system libraries (headless)
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libxcb-cursor0 libdbus-1-3 libfontconfig1 libglib2.0-0
+      - run: pip install -r ${{ matrix.reqs }} -r requirements-dev.txt
+      - run: python -m pytest -q tests
+
+  desktop:
+    name: Build ${{ matrix.label }}
+    needs: test
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental || false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows 7 SP1 and newer: Python 3.8 + PySide2 (Qt 5.15) + PyInstaller 5.x
+          - { label: windows7-x64, os: windows-2022, python: "3.8", reqs: requirements-win7.txt, pyinstaller: "pyinstaller==5.13.2", pack: win }
+          # Windows 10/11
+          - { label: windows-x64, os: windows-2022, python: "3.12", reqs: requirements.txt, pyinstaller: "pyinstaller>=6", pack: win }
+          - { label: linux-x64, os: ubuntu-22.04, python: "3.12", reqs: requirements.txt, pyinstaller: "pyinstaller>=6", pack: tar }
+          - { label: macos-arm64, os: macos-latest, python: "3.12", reqs: requirements.txt, pyinstaller: "pyinstaller>=6", pack: mac }
+          # runner labels change over time; this one may need updating (see GitHub docs on macOS runners)
+          - { label: macos-x64, os: macos-15-intel, python: "3.12", reqs: requirements.txt, pyinstaller: "pyinstaller>=6", pack: mac, experimental: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: x64
+        if: runner.os == 'Windows'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+        if: runner.os != 'Windows'
+      - run: pip install -r ${{ matrix.reqs }} "${{ matrix.pyinstaller }}"
+      - run: python scripts/build_desktop.py --name RepoFerry
+
+      - name: Package (Windows)
+        if: matrix.pack == 'win'
+        shell: pwsh
+        run: Compress-Archive -Path dist/RepoFerry -DestinationPath "RepoFerry-${{ matrix.label }}.zip"
+      - name: Package (Linux)
+        if: matrix.pack == 'tar'
+        run: tar -czf "RepoFerry-${{ matrix.label }}.tar.gz" -C dist RepoFerry
+      - name: Package (macOS)
+        if: matrix.pack == 'mac'
+        run: ditto -c -k --keepParent dist/RepoFerry.app "RepoFerry-${{ matrix.label }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RepoFerry-${{ matrix.label }}
+          path: RepoFerry-${{ matrix.label }}.*
+          if-no-files-found: error
+
+  android:
+    name: Build Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    continue-on-error: true   # the Android code was written without an SDK at hand; read this job's log if it fails
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Unit tests and debug APK
+        run: gradle -p android test assembleDebug --no-daemon
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk RepoFerry-android-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RepoFerry-android
+          path: RepoFerry-android-debug.apk
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.desktop.result == 'success'
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

@@ -1,0 +1,4 @@
+# Windows 10+, Linux, macOS (Python 3.10+). For Windows 7 use requirements-win7.txt
+requests>=2.31
+keyring>=24
+PySide6>=6.6

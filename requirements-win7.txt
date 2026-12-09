@@ -1,0 +1,4 @@
+# Windows 7 SP1 build: Python 3.8 (last version supporting Windows 7) + Qt 5.15 via PySide2
+requests>=2.31
+keyring>=24
+PySide2==5.15.2.1

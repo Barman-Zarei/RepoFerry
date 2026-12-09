@@ -1,0 +1,19 @@
+[project]
+name = "repoferry"
+version = "0.1.0"
+description = "Migrate GitHub repositories and their data between accounts (desktop + Android)"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["requests>=2.31", "keyring>=24"]
+
+[project.optional-dependencies]
+qt6 = ["PySide6>=6.6"]
+qt5 = ["PySide2==5.15.2.1"]   # Windows 7 (Python 3.8)
+dev = ["pytest>=8", "pyinstaller>=6"]
+
+[project.scripts]
+repoferry = "repoferry.gui.__main__:main"
+repoferry-cli = "repoferry.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["repoferry*"]
